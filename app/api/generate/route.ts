@@ -12,7 +12,7 @@ type GenerateRequest = {
   comparisonRight?: string;
 };
 
-type ImageSource = { url: string; source: string };
+type ImageSource = { url: string; source: string; sourceUrl?: string };
 type ResearchSource = {
   title: string;
   url: string;
@@ -91,7 +91,7 @@ async function scrapeArticle(url: string) {
   const data = await response.json();
   const markdown = data.data?.markdown || data.markdown || "";
   const images = [...markdown.matchAll(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)(?:\s+"[^"]*")?\)/g)]
-    .map((match) => ({ url: match[1], source: new URL(url).hostname }))
+    .map((match) => ({ url: match[1], source: new URL(url).hostname, sourceUrl: url }))
     .slice(0, 12);
   return { markdown, images };
 }
@@ -106,9 +106,9 @@ async function researchTopic(query: string) {
     body: JSON.stringify({
       query,
       type: "auto",
-      numResults: 5,
+      numResults: 8,
       contents: { text: true, highlights: true },
-      extras: { imageLinks: 3 },
+      extras: { imageLinks: 4 },
     }),
   });
   if (!response.ok) throw new Error(`Exa failed: ${await response.text()}`);
@@ -128,7 +128,7 @@ async function researchTopic(query: string) {
     const source = result.title || result.url || `Research ${index + 1}`;
     for (const image of [result.image, ...(result.extras?.imageLinks || [])]) {
       if (typeof image === "string" && image.startsWith("https://") && !images.some((item) => item.url === image)) {
-        images.push({ url: image, source });
+        images.push({ url: image, source, sourceUrl: result.url });
       }
     }
     return {
@@ -138,7 +138,7 @@ async function researchTopic(query: string) {
       text: (result.text || result.highlights?.join("\n") || "").slice(0, 3500),
     };
   });
-  return { sources, images: images.slice(0, 12) };
+  return { sources, images: images.slice(0, 24) };
 }
 
 function extractJson(text: string) {
@@ -186,8 +186,8 @@ export async function POST(request: Request) {
 
     const topicLabel = topic || `${comparisonLeft} vs ${comparisonRight}`;
     const researchQuery = kind === "comparison"
-      ? `${topicLabel}. Current official and reputable prices for ${comparisonLeft} versus ${comparisonRight}; include current factual research.`
-      : `${topicLabel}. Current prices for relevant products and recent factual research.`;
+      ? `${topicLabel}. Current official and reputable prices and product photography for ${comparisonLeft} versus ${comparisonRight}; include current factual research.`
+      : `${topicLabel}. Current prices, official product photos, and recent factual research relevant to this topic.`;
     const cacheIdentity = url
       ? { type: "article", url }
       : { type: "topic", query: researchQuery, label: topicLabel };
@@ -195,7 +195,7 @@ export async function POST(request: Request) {
     const cachedSource = await getCachedSource(cacheKey, async () => {
       if (url) {
         const article = await scrapeArticle(url);
-        const priceResearchQuery = `Find current official or reputable prices, in their stated currencies and markets, for products mentioned in this article: ${article.markdown.slice(0, 1200)}`;
+        const priceResearchQuery = `Find current prices and high-quality official product photos for products mentioned in this article. Prefer manufacturer or retailer pages. Article context: ${article.markdown.slice(0, 1200)}`;
         const priceResearch = await researchTopic(priceResearchQuery);
         return {
           source: `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}\n\nCurrent price research:\n${JSON.stringify(priceResearch.sources)}`,
@@ -231,8 +231,8 @@ export async function POST(request: Request) {
 SOURCE:
 ${source}
 
-RELEVANT IMAGE SOURCES (use only their numeric indexes in visualIndex; do not invent image URLs):
-${JSON.stringify(images.map((image, index) => ({ index, source: image.source })))}
+RELEVANT IMAGE SOURCES from multiple pages (use only numeric indexes in visualIndex; do not invent image URLs):
+${JSON.stringify(images.map((image, index) => ({ index, pageTitle: image.source, pageUrl: image.sourceUrl, imageUrl: image.url })))}
 
 PRICE SOURCES (use only these indexes for any price; never estimate or invent a price):
 ${JSON.stringify(researchSources.map((item, index) => ({ index, title: item.title, url: item.url, publishedDate: item.publishedDate, evidence: item.text })))}
@@ -246,6 +246,7 @@ Requirements:
 - ${comparisonInstructions}
 - Include a price only when a source above explicitly states it. Prefer recent official retailer/manufacturer prices, otherwise clearly identify resale/market prices. Include currency and market. Do not mix currencies or claim a price is current based only on an undated source. If no verifiable price exists, return an empty prices array and do not invent one. Refer to prices by priceIndex only when a scene discusses that price.
 - For every price included, say the exact amount and currency in that scene's narration or caption and set priceIndex to the matching prices-array index, so the price appears in the exported video.
+- Prefer vivid, product-specific images over logos or generic illustrations. Use a relevant image from a different source page when possible; set visualIndex to its exact list index. Do not invent image URLs.
 - Every scene needs concise narration that is suitable to speak aloud and a caption. Use visualIndex from the image list where relevant, otherwise null.
 - Keep each narration clear and grounded in the supplied source. Do not copy long passages.
 - No extra text or markdown fences.`;

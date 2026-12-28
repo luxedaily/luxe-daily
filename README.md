@@ -14,7 +14,7 @@ Choose one video per request from the dropdown: a Short for any day, the weekly 
 
 The script only includes a price when Exa research returns a cited source; each price shows its market, source, and research-check date. If sources do not support a verifiable price, the script leaves it out. Exported scenes use gentle image motion, editorial title/caption overlays, and a price card when a scene cites a price.
 
-Article and research images are used when available. External image hosts may block video-canvas use; those scenes fall back to the designed text background. Check image usage rights before publishing.
+Image candidates are gathered from multiple Exa result pages as well as article images. Images load through a size-limited HTTPS proxy so browser cross-origin rules do not silently turn the export into text-only frames. Exported narration is timed with word-group subtitles. Check image usage rights before publishing.
 
 ## Run locally
 

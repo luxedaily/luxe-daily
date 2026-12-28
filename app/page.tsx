@@ -49,6 +49,25 @@ function wrapText(context: CanvasRenderingContext2D, text: string, x: number, y:
   context.fillText(line.trim(), x, y + lineNumber * lineHeight);
 }
 
+function splitSubtitles(text: string) {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let line: string[] = [];
+  for (const word of words) {
+    line.push(word);
+    if (line.length >= 7 || /[.!?]$/.test(word)) {
+      lines.push(line.join(" "));
+      line = [];
+    }
+  }
+  if (line.length) lines.push(line.join(" "));
+  return lines.length ? lines : [text];
+}
+
+function proxiedImageUrl(url: string) {
+  return `/api/image?url=${encodeURIComponent(url)}`;
+}
+
 function loadImage(url: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
@@ -208,7 +227,7 @@ export default function Home() {
       const sceneImages = await Promise.all(video.scenes.map(async (scene) => {
         if (!scene.visual?.url) return null;
         try {
-          return await loadImage(scene.visual.url);
+          return await loadImage(proxiedImageUrl(scene.visual.url));
         } catch {
           return null;
         }
@@ -217,6 +236,12 @@ export default function Home() {
       const durations = video.scenes.map((scene) => audioBuffer.duration * Math.max(scene.narration.length, 1) / totalWeight);
       const totalFrames = durations.reduce((sum, duration) => sum + Math.ceil(duration * 30), 0);
       let elapsedFrames = 0;
+      const backdrops = [
+        ["#123c62", "#7b3b74", "#d48345"],
+        ["#07565d", "#24558a", "#d0a247"],
+        ["#4a2d70", "#a54262", "#dc8b54"],
+        ["#154b48", "#3f667d", "#ba7449"],
+      ];
 
       recorder.start();
       source.start();
@@ -224,13 +249,15 @@ export default function Home() {
         const scene = video.scenes[index];
         const image = sceneImages[index];
         const priceCheckedDate = scene.price ? new Date(scene.price.checkedAt).toLocaleDateString() : "";
+        const subtitleLines = splitSubtitles(scene.narration);
         const frameCount = Math.max(1, Math.ceil(durations[index] * 30));
         for (let frame = 0; frame < frameCount; frame++) {
           const progress = frame / frameCount;
+          const colors = backdrops[index % backdrops.length];
           const gradient = context.createLinearGradient(0, 0, canvas.width, canvas.height);
-          gradient.addColorStop(0, "#101522");
-          gradient.addColorStop(0.55, "#18202c");
-          gradient.addColorStop(1, "#080b11");
+          gradient.addColorStop(0, colors[0]);
+          gradient.addColorStop(0.55, colors[1]);
+          gradient.addColorStop(1, colors[2]);
           context.fillStyle = gradient;
           context.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -256,9 +283,9 @@ export default function Home() {
           }
 
           const shade = context.createLinearGradient(0, 0, 0, canvas.height);
-          shade.addColorStop(0, "rgba(5, 8, 14, 0.42)");
-          shade.addColorStop(0.4, "rgba(5, 8, 14, 0.25)");
-          shade.addColorStop(1, "rgba(5, 8, 14, 0.88)");
+          shade.addColorStop(0, "rgba(5, 8, 14, 0.18)");
+          shade.addColorStop(0.44, "rgba(5, 8, 14, 0.12)");
+          shade.addColorStop(1, "rgba(5, 8, 14, 0.84)");
           context.fillStyle = shade;
           context.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -287,9 +314,9 @@ export default function Home() {
 
           if (scene.price) {
             const cardX = canvas.width * 0.08;
-            const cardY = canvas.height * 0.72;
+            const cardY = canvas.height * 0.68;
             const cardWidth = canvas.width * 0.84;
-            const cardHeight = canvas.height * 0.115;
+            const cardHeight = canvas.height * 0.11;
             context.fillStyle = "rgba(9, 13, 20, 0.82)";
             context.fillRect(cardX, cardY, cardWidth, cardHeight);
             context.fillStyle = "#d9b477";
@@ -302,6 +329,18 @@ export default function Home() {
             context.font = "15px Arial";
             context.fillText(`${scene.price.market}  ·  checked ${priceCheckedDate}`, cardX + 18, cardY + cardHeight * 0.78, cardWidth - 36);
           }
+
+          const subtitleIndex = Math.min(
+            subtitleLines.length - 1,
+            Math.floor(progress * subtitleLines.length)
+          );
+          const subtitleY = canvas.height * 0.85;
+          context.fillStyle = "rgba(7, 10, 16, 0.82)";
+          context.fillRect(canvas.width * 0.07, subtitleY - canvas.height * 0.035, canvas.width * 0.86, canvas.height * 0.075);
+          context.fillStyle = "#fff";
+          context.textAlign = "center";
+          context.font = `700 ${video.kind === "short" ? 27 : 33}px Arial`;
+          context.fillText(subtitleLines[subtitleIndex], canvas.width / 2, subtitleY + canvas.height * 0.01, canvas.width * 0.8);
 
           if (scene.visual?.source || scene.price?.sourceTitle) {
             context.fillStyle = "rgba(255, 255, 255, 0.75)";
@@ -400,7 +439,7 @@ export default function Home() {
                 {video.scenes[0]?.visual?.url && (
                   // External source imagery is selected from article/research results.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={video.scenes[0].visual.url} alt={`Relevant visual from ${video.scenes[0].visual.source}`} />
+                  <img src={proxiedImageUrl(video.scenes[0].visual.url)} alt={`Relevant visual from ${video.scenes[0].visual.source}`} />
                 )}
                 <div className="previewOverlay">
                   <span>{selectionLabel.toUpperCase()} · {video.day.toUpperCase()}</span>
