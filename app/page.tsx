@@ -61,6 +61,11 @@ export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [kind, day] = selection.split(":");
   const isComparison = kind === "comparison";
+  const canGenerate = Boolean(
+    url.trim() ||
+    topic.trim() ||
+    (isComparison && comparisonLeft.trim() && comparisonRight.trim())
+  );
   const selectionLabel = kind === "short"
     ? `${day} Short`
     : kind === "long" ? "Weekly long video" : "Weekly comparison";
@@ -284,9 +289,10 @@ export default function Home() {
             Each request creates only this one video. Exa researches topic-based videos; Firecrawl extracts article URLs.
             Gemini voiceover is requested only when you export the video.
           </p>
-          <button type="submit" disabled={loading || (!url.trim() && !topic.trim())}>
+          <button type="submit" disabled={loading || !canGenerate}>
             {loading ? "Creating video..." : `Generate ${selectionLabel}`}
           </button>
+          {!canGenerate && <p className="formHint">Enter a topic or article URL. For a comparison, the two items are enough.</p>}
         </form>
         {error && <p className="error">{error}</p>}
       </section>

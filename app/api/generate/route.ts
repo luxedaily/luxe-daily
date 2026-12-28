@@ -95,7 +95,8 @@ export async function POST(request: Request) {
     const comparisonRight = body.comparisonRight?.trim();
     const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-    if (!url && !topic) {
+    const hasComparisonPair = Boolean(comparisonLeft && comparisonRight);
+    if (!url && !topic && !(kind === "comparison" && hasComparisonPair)) {
       return NextResponse.json({ error: "Add an article URL or a topic." }, { status: 400 });
     }
     if (!kind || !["short", "long", "comparison"].includes(kind) || !day) {
@@ -127,12 +128,12 @@ export async function POST(request: Request) {
       images = article.images;
     } else {
       const researchQuery = kind === "comparison"
-        ? `${topic}; compare ${comparisonLeft} and ${comparisonRight}`
+        ? `${topic || ""}; compare ${comparisonLeft} and ${comparisonRight}`
         : topic || "";
       const research = await researchTopic(researchQuery);
       source = research.research
-        ? `Topic: ${topic}\nExa research evidence:\n${research.research}`
-        : `Topic: ${topic}\nUse established, non-current facts only; do not invent statistics or product claims.`;
+        ? `Topic: ${topic || `${comparisonLeft} vs ${comparisonRight}`}\nExa research evidence:\n${research.research}`
+        : `Topic: ${topic || `${comparisonLeft} vs ${comparisonRight}`}\nUse established, non-current facts only; do not invent statistics or product claims.`;
       images = research.images;
     }
 
