@@ -164,18 +164,33 @@ Requirements:
 - Keep each narration clear and grounded in the supplied source. Do not copy long passages.
 - No extra text or markdown fences.`;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
-      {
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    let response: Response | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      response = await fetch(geminiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
         }),
-      }
-    );
-    if (!response.ok) return NextResponse.json({ error: `Gemini failed: ${await response.text()}` }, { status: 502 });
+      });
+
+      if (response.ok || ![429, 500, 502, 503, 504].includes(response.status)) break;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+
+    if (!response) {
+      throw new Error("Gemini did not return a response. Please try again.");
+    }
+    if (!response.ok) {
+      const error = response.status === 503
+        ? "Gemini is temporarily busy. Please wait a minute and try again."
+        : response.status === 429
+          ? "Gemini is rate-limited right now. Please wait a minute and try again."
+          : `Gemini request failed (${response.status}): ${await response.text()}`;
+      return NextResponse.json({ error }, { status: response.status });
+    }
 
     const data = await response.json();
     const text = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
