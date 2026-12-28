@@ -72,6 +72,19 @@ export default function Home() {
 
   async function generate(event: FormEvent) {
     event.preventDefault();
+    if (!canGenerate) {
+      setError(isComparison
+        ? "Add both comparison items, or enter a topic or article URL."
+        : "Enter a topic or article URL before generating.");
+      return;
+    }
+    if (
+      isComparison &&
+      comparisonLeft.trim().toLowerCase() === comparisonRight.trim().toLowerCase()
+    ) {
+      setError("Choose two different comparison items.");
+      return;
+    }
     setLoading(true);
     setError("");
     setVideo(null);
@@ -289,7 +302,7 @@ export default function Home() {
             Each request creates only this one video. Exa researches topic-based videos; Firecrawl extracts article URLs.
             Gemini voiceover is requested only when you export the video.
           </p>
-          <button type="submit" disabled={loading || !canGenerate}>
+          <button type="submit" disabled={loading}>
             {loading ? "Creating video..." : `Generate ${selectionLabel}`}
           </button>
           {!canGenerate && <p className="formHint">Enter a topic or article URL. For a comparison, the two items are enough.</p>}
