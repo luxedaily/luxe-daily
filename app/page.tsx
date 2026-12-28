@@ -72,13 +72,28 @@ function proxiedImageUrl(url: string) {
 }
 
 function loadImage(url: string) {
-  return new Promise<HTMLImageElement>((resolve, reject) => {
+  return fetch(url).then(async (response) => {
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(
+        typeof body?.error === "string"
+          ? body.error
+          : `Image request failed (${response.status}).`
+      );
+    }
+    return URL.createObjectURL(await response.blob());
+  }).then((objectUrl) => new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("This source image cannot be included in the exported video."));
-    image.src = url;
-  });
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("The proxy returned data that the browser could not decode as an image."));
+    };
+    image.src = objectUrl;
+  }));
 }
 
 export default function Home() {
@@ -239,18 +254,24 @@ export default function Home() {
         ...video.scenes.map((scene) => scene.visual?.url),
         ...video.imageSources.map((image) => image.url),
       ].filter((imageUrl): imageUrl is string => Boolean(imageUrl)))].slice(0, 8);
-      const loadedImageEntries = await Promise.all(imageUrls.map(async (imageUrl) => {
+      const imageResults = await Promise.all(imageUrls.map(async (imageUrl) => {
         try {
-          return [imageUrl, await loadImage(proxiedImageUrl(imageUrl))] as const;
-        } catch {
-          return null;
+          return { url: imageUrl, image: await loadImage(proxiedImageUrl(imageUrl)) };
+        } catch (caught) {
+          return {
+            url: imageUrl,
+            error: caught instanceof Error ? caught.message : "Unknown image-loading error.",
+          };
         }
       }));
-      const loadedImages = loadedImageEntries.filter(
-        (entry): entry is readonly [string, HTMLImageElement] => entry !== null
-      );
+      const loadedImages = imageResults.filter(
+        (entry): entry is { url: string; image: HTMLImageElement } => "image" in entry
+      ).map(({ url, image }) => [url, image] as const);
       if (loadedImages.length === 0) {
-        throw new Error("No researched images could be loaded. Try generating again or use a topic with specific products.");
+        const reason = imageResults[0] && "error" in imageResults[0]
+          ? imageResults[0].error
+          : "No usable image URLs were returned.";
+        throw new Error(`No researched images could be loaded: ${reason} Try a topic with specific products.`);
       }
       const loadedImageByUrl = new Map(loadedImages);
       const sceneImages = video.scenes.map((scene, index) =>
