@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -12,6 +13,45 @@ type GenerateRequest = {
 };
 
 type ImageSource = { url: string; source: string };
+type SourceContent = { source: string; images: ImageSource[] };
+type CachedSource = { expiresAt: number; value: Promise<SourceContent> };
+
+const sourceCacheGlobal = globalThis as typeof globalThis & {
+  __luxeDailySourceCache?: Map<string, CachedSource>;
+};
+const sourceCache = sourceCacheGlobal.__luxeDailySourceCache ??= new Map<string, CachedSource>();
+const SOURCE_CACHE_TTL_MS = 30 * 60 * 1000;
+const SOURCE_CACHE_MAX_ENTRIES = 100;
+
+async function getCachedSource(
+  key: string,
+  loader: () => Promise<SourceContent>,
+  enabled: boolean
+) {
+  if (!enabled) return { source: await loader(), reused: false };
+
+  const now = Date.now();
+  for (const [cacheKey, entry] of sourceCache) {
+    if (entry.expiresAt <= now) sourceCache.delete(cacheKey);
+  }
+
+  const existing = sourceCache.get(key);
+  if (existing) return { source: await existing.value, reused: true };
+
+  const value = loader();
+  sourceCache.set(key, { expiresAt: now + SOURCE_CACHE_TTL_MS, value });
+  if (sourceCache.size > SOURCE_CACHE_MAX_ENTRIES) {
+    const oldestKey = sourceCache.keys().next().value;
+    if (oldestKey) sourceCache.delete(oldestKey);
+  }
+
+  try {
+    return { source: await value, reused: false };
+  } catch (error) {
+    if (sourceCache.get(key)?.value === value) sourceCache.delete(key);
+    throw error;
+  }
+}
 
 async function scrapeArticle(url: string) {
   const apiKey = process.env.FIRECRAWL_API_KEY;
@@ -120,22 +160,32 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "GEMINI_API_KEY is missing. Add it to Codespaces secrets." }, { status: 500 });
     }
 
-    let source = topic || "";
-    let images: ImageSource[] = [];
-    if (url) {
-      const article = await scrapeArticle(url);
-      source = `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}`;
-      images = article.images;
-    } else {
-      const researchQuery = kind === "comparison"
-        ? `${topic || ""}; compare ${comparisonLeft} and ${comparisonRight}`
-        : topic || "";
+    const researchQuery = kind === "comparison"
+      ? `${topic || ""}; compare ${comparisonLeft} and ${comparisonRight}`
+      : topic || "";
+    const cacheIdentity = url
+      ? { type: "article", url }
+      : { type: "topic", query: researchQuery, label: topic || `${comparisonLeft} vs ${comparisonRight}` };
+    const cacheKey = createHash("sha256").update(JSON.stringify(cacheIdentity)).digest("hex");
+    const cachedSource = await getCachedSource(cacheKey, async () => {
+      if (url) {
+        const article = await scrapeArticle(url);
+        return {
+          source: `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}`,
+          images: article.images,
+        };
+      }
+
       const research = await researchTopic(researchQuery);
-      source = research.research
-        ? `Topic: ${topic || `${comparisonLeft} vs ${comparisonRight}`}\nExa research evidence:\n${research.research}`
-        : `Topic: ${topic || `${comparisonLeft} vs ${comparisonRight}`}\nUse established, non-current facts only; do not invent statistics or product claims.`;
-      images = research.images;
-    }
+      const label = topic || `${comparisonLeft} vs ${comparisonRight}`;
+      return {
+        source: research.research
+          ? `Topic: ${label}\nExa research evidence:\n${research.research}`
+          : `Topic: ${label}\nUse established, non-current facts only; do not invent statistics or product claims.`,
+        images: research.images,
+      };
+    }, Boolean(url || process.env.EXA_API_KEY));
+    const { source, images } = cachedSource.source;
 
     const comparisonInstructions = kind === "comparison"
       ? `Compare ${comparisonLeft} and ${comparisonRight} fairly. Do not invent facts; if evidence is insufficient, tell viewers what to verify.`
@@ -185,7 +235,7 @@ Requirements:
     }
     if (!response.ok) {
       const error = response.status === 503
-        ? "Gemini is temporarily busy. Please wait a minute and try again."
+        ? `Gemini is temporarily busy. Please wait a minute and try again.${cachedSource.reused || url || process.env.EXA_API_KEY ? " Your article/research is kept in this running app for 30 minutes, so retrying the same request reuses it." : ""}`
         : response.status === 429
           ? "Gemini is rate-limited right now. Please wait a minute and try again."
           : `Gemini request failed (${response.status}): ${await response.text()}`;
