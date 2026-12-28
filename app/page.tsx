@@ -11,6 +11,8 @@ type VideoScene = {
   price: VideoPrice | null;
 };
 
+type VideoImage = { url: string; source: string };
+
 type VideoPrice = {
   item: string;
   amount: string;
@@ -30,6 +32,7 @@ type VideoPlan = {
   thumbnailText: string;
   prices: VideoPrice[];
   scenes: VideoScene[];
+  imageSources: VideoImage[];
 };
 
 function wrapText(context: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
@@ -85,6 +88,7 @@ export default function Home() {
   const [comparisonRight, setComparisonRight] = useState("");
   const [selection, setSelection] = useState("short:Monday");
   const [video, setVideo] = useState<VideoPlan | null>(null);
+  const [previewImageIndex, setPreviewImageIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
@@ -98,8 +102,14 @@ export default function Home() {
     (isComparison && comparisonLeft.trim() && comparisonRight.trim())
   );
   const selectionLabel = kind === "short"
-    ? `${day} Short`
+    ? "Short video"
     : kind === "long" ? "Weekly long video" : "Weekly comparison";
+  const previewImages = video
+    ? [...new Map([
+        ...(video.scenes[0]?.visual ? [video.scenes[0].visual] : []),
+        ...video.imageSources,
+      ].map((image) => [image.url, image])).values()]
+    : [];
 
   async function generate(event: FormEvent) {
     event.preventDefault();
@@ -135,6 +145,7 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not generate the video.");
+      setPreviewImageIndex(0);
       setVideo(data.video);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not generate the video.");
@@ -224,14 +235,28 @@ export default function Home() {
         void audioContext.close();
       };
 
-      const sceneImages = await Promise.all(video.scenes.map(async (scene) => {
-        if (!scene.visual?.url) return null;
+      const imageUrls = [...new Set([
+        ...video.scenes.map((scene) => scene.visual?.url),
+        ...video.imageSources.map((image) => image.url),
+      ].filter((imageUrl): imageUrl is string => Boolean(imageUrl)))].slice(0, 8);
+      const loadedImageEntries = await Promise.all(imageUrls.map(async (imageUrl) => {
         try {
-          return await loadImage(proxiedImageUrl(scene.visual.url));
+          return [imageUrl, await loadImage(proxiedImageUrl(imageUrl))] as const;
         } catch {
           return null;
         }
       }));
+      const loadedImages = loadedImageEntries.filter(
+        (entry): entry is readonly [string, HTMLImageElement] => entry !== null
+      );
+      if (loadedImages.length === 0) {
+        throw new Error("No researched images could be loaded. Try generating again or use a topic with specific products.");
+      }
+      const loadedImageByUrl = new Map(loadedImages);
+      const sceneImages = video.scenes.map((scene, index) =>
+        (scene.visual?.url ? loadedImageByUrl.get(scene.visual.url) : undefined) ??
+        loadedImages[index % loadedImages.length][1]
+      );
       const totalWeight = video.scenes.reduce((sum, scene) => sum + Math.max(scene.narration.length, 1), 0);
       const durations = video.scenes.map((scene) => audioBuffer.duration * Math.max(scene.narration.length, 1) / totalWeight);
       const totalFrames = durations.reduce((sum, duration) => sum + Math.ceil(duration * 30), 0);
@@ -295,7 +320,7 @@ export default function Home() {
           context.fillText("LUXE DAILY", canvas.width * 0.09, canvas.height * 0.09);
           context.fillStyle = "rgba(255,255,255,0.78)";
           context.font = "16px Arial";
-          context.fillText(`${video.day.toUpperCase()}  ·  ${String(index + 1).padStart(2, "0")} / ${String(video.scenes.length).padStart(2, "0")}`, canvas.width * 0.09, canvas.height * 0.125);
+          context.fillText(`SCENE ${String(index + 1).padStart(2, "0")} / ${String(video.scenes.length).padStart(2, "0")}`, canvas.width * 0.09, canvas.height * 0.125);
           context.fillStyle = "rgba(217,180,119,0.75)";
           context.fillRect(canvas.width * 0.09, canvas.height * 0.16, canvas.width * 0.14, 3);
 
@@ -390,7 +415,7 @@ export default function Home() {
           <label>Video to make</label>
           <select value={selection} onChange={(event) => setSelection(event.target.value)}>
             {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((weekday) => (
-              <option key={weekday} value={`short:${weekday}`}>{weekday} Short</option>
+              <option key={weekday} value={`short:${weekday}`}>{weekday}</option>
             ))}
             <option value="long:Saturday">Weekly long video</option>
             <option value="comparison:Wednesday">Weekly comparison video</option>
@@ -415,7 +440,7 @@ export default function Home() {
             Gemini voiceover is requested only when you export the video.
           </p>
           <button type="submit" disabled={loading}>
-            {loading ? "Creating video..." : `Generate ${selectionLabel}`}
+            {loading ? "Creating video..." : "Generate video"}
           </button>
           {!canGenerate && <p className="formHint">Enter a topic or article URL. For a comparison, the two items are enough.</p>}
         </form>
@@ -436,13 +461,17 @@ export default function Home() {
 
           <div className="videoWorkspace">
               <div className={`preview ${video.kind === "short" ? "short" : "wide"}`}>
-                {video.scenes[0]?.visual?.url && (
+                {previewImages[previewImageIndex] && (
                   // External source imagery is selected from article/research results.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={proxiedImageUrl(video.scenes[0].visual.url)} alt={`Relevant visual from ${video.scenes[0].visual.source}`} />
+                  <img
+                    src={proxiedImageUrl(previewImages[previewImageIndex].url)}
+                    alt={`Relevant visual from ${previewImages[previewImageIndex].source}`}
+                    onError={() => setPreviewImageIndex((index) => index + 1)}
+                  />
                 )}
                 <div className="previewOverlay">
-                  <span>{selectionLabel.toUpperCase()} · {video.day.toUpperCase()}</span>
+                  <span>SCENE 01 / {String(video.scenes.length).padStart(2, "0")}</span>
                   <h3>{video.scenes[0]?.headline}</h3>
                   <p>{video.scenes[0]?.caption}</p>
                   {video.scenes[0]?.price && (

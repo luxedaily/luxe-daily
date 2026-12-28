@@ -337,7 +337,7 @@ Requirements:
       };
     });
 
-    const scenes = video.scenes.map((scene) => {
+    const scenes = video.scenes.map((scene, sceneIndex) => {
       const headline = scene.headline?.trim();
       const caption = scene.caption?.trim();
       const narration = scene.narration?.trim();
@@ -345,13 +345,19 @@ Requirements:
       if (!headline || !caption || !narration) {
         throw new Error("Gemini returned incomplete scene details. Please try generating the video again.");
       }
+      const selectedImageIndex =
+        typeof imageIndex === "number" && Number.isInteger(imageIndex) && images[imageIndex]
+          ? imageIndex
+          : images.length > 0
+            ? sceneIndex % images.length
+            : -1;
       return {
         durationSeconds: Math.min(60, Math.max(3, Number(scene.durationSeconds) || 5)),
         headline,
         caption,
         narration,
-        visual: typeof imageIndex === "number" && Number.isInteger(imageIndex) && images[imageIndex]
-          ? images[imageIndex]
+        visual: selectedImageIndex >= 0
+          ? images[selectedImageIndex]
           : null,
         price: typeof scene.priceIndex === "number" && Number.isInteger(scene.priceIndex) && pricesByIndex[scene.priceIndex]
           ? pricesByIndex[scene.priceIndex]
@@ -376,6 +382,7 @@ Requirements:
       thumbnailText: video.thumbnailText || "",
       prices,
       scenes,
+      imageSources: images,
     };
 
     return NextResponse.json({ video: videoPlan, imageCount: images.length });
