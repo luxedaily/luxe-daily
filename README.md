@@ -10,7 +10,9 @@ It uses:
 - Browser Canvas and MediaRecorder for 9:16 Shorts and 16:9 long/comparison WebM exports with voiceover
 - Browser text-to-speech for a spoken preview
 
-Choose one video per request from the dropdown: a Short for any day, the weekly long video, or the weekly comparison. This avoids generating all seven Shorts when you only need one. Each generation makes one Gemini text request, with up to two automatic retries for temporary overload; topic-based videos use one Exa search and article-based videos use one Firecrawl scrape. Research and article content are cached in the running app for 30 minutes, so retrying the same topic/article after a Gemini error does not call Exa or Firecrawl again. Restarting the app clears this temporary cache. Each exported video makes one additional Gemini voiceover request.
+Choose one video per request from the dropdown: a Short for any day, the weekly long video, or the weekly comparison. This avoids generating all seven Shorts when you only need one. Each generation makes one Gemini text request, with up to two automatic retries for temporary overload. Topic videos use one Exa search; article videos use Firecrawl plus one Exa search for current pricing. Research and article content are cached in the running app for 30 minutes, so retrying the same topic/article after a Gemini error does not call Exa or Firecrawl again. Restarting the app clears this temporary cache. Each exported video makes one additional Gemini voiceover request.
+
+The script only includes a price when Exa research returns a cited source; each price shows its market, source, and research-check date. If sources do not support a verifiable price, the script leaves it out. Exported scenes use gentle image motion, editorial title/caption overlays, and a price card when a scene cites a price.
 
 Article and research images are used when available. External image hosts may block video-canvas use; those scenes fall back to the designed text background. Check image usage rights before publishing.
 

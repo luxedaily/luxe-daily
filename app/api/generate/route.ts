@@ -13,7 +13,26 @@ type GenerateRequest = {
 };
 
 type ImageSource = { url: string; source: string };
-type SourceContent = { source: string; images: ImageSource[] };
+type ResearchSource = {
+  title: string;
+  url: string;
+  publishedDate: string | null;
+  text: string;
+};
+type VerifiedPrice = {
+  item: string;
+  amount: string;
+  market: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  sourcePublishedDate: string | null;
+  checkedAt: string;
+};
+type SourceContent = {
+  source: string;
+  images: ImageSource[];
+  researchSources: ResearchSource[];
+};
 type CachedSource = { expiresAt: number; value: Promise<SourceContent> };
 
 const sourceCacheGlobal = globalThis as typeof globalThis & {
@@ -79,7 +98,7 @@ async function scrapeArticle(url: string) {
 
 async function researchTopic(query: string) {
   const apiKey = process.env.EXA_API_KEY;
-  if (!apiKey) return { research: "", images: [] as ImageSource[] };
+  if (!apiKey) return { sources: [] as ResearchSource[], images: [] as ImageSource[] };
 
   const response = await fetch("https://api.exa.ai/search", {
     method: "POST",
@@ -97,9 +116,10 @@ async function researchTopic(query: string) {
   const data = await response.json();
   const results = Array.isArray(data.results) ? data.results : [];
   const images: ImageSource[] = [];
-  const research = results.map((result: {
+  const sources = results.map((result: {
     title?: string;
     url?: string;
+    publishedDate?: string;
     text?: string;
     highlights?: string[];
     image?: string;
@@ -111,10 +131,14 @@ async function researchTopic(query: string) {
         images.push({ url: image, source });
       }
     }
-    const evidence = result.text || result.highlights?.join("\n") || "";
-    return `Research ${index + 1}: ${source}\nURL: ${result.url || ""}\n${evidence.slice(0, 3500)}`;
-  }).join("\n\n");
-  return { research, images: images.slice(0, 12) };
+    return {
+      title: source,
+      url: result.url || "",
+      publishedDate: result.publishedDate || null,
+      text: (result.text || result.highlights?.join("\n") || "").slice(0, 3500),
+    };
+  });
+  return { sources, images: images.slice(0, 12) };
 }
 
 function extractJson(text: string) {
@@ -160,32 +184,39 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "GEMINI_API_KEY is missing. Add it to Codespaces secrets." }, { status: 500 });
     }
 
+    const topicLabel = topic || `${comparisonLeft} vs ${comparisonRight}`;
     const researchQuery = kind === "comparison"
-      ? `${topic || ""}; compare ${comparisonLeft} and ${comparisonRight}`
-      : topic || "";
+      ? `${topicLabel}. Current official and reputable prices for ${comparisonLeft} versus ${comparisonRight}; include current factual research.`
+      : `${topicLabel}. Current prices for relevant products and recent factual research.`;
     const cacheIdentity = url
       ? { type: "article", url }
-      : { type: "topic", query: researchQuery, label: topic || `${comparisonLeft} vs ${comparisonRight}` };
+      : { type: "topic", query: researchQuery, label: topicLabel };
     const cacheKey = createHash("sha256").update(JSON.stringify(cacheIdentity)).digest("hex");
     const cachedSource = await getCachedSource(cacheKey, async () => {
       if (url) {
         const article = await scrapeArticle(url);
+        const priceResearchQuery = `Find current official or reputable prices, in their stated currencies and markets, for products mentioned in this article: ${article.markdown.slice(0, 1200)}`;
+        const priceResearch = await researchTopic(priceResearchQuery);
         return {
-          source: `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}`,
-          images: article.images,
+          source: `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}\n\nCurrent price research:\n${JSON.stringify(priceResearch.sources)}`,
+          images: [...article.images, ...priceResearch.images].filter(
+            (image, index, all) => all.findIndex((candidate) => candidate.url === image.url) === index
+          ).slice(0, 12),
+          researchSources: priceResearch.sources,
         };
       }
 
       const research = await researchTopic(researchQuery);
       const label = topic || `${comparisonLeft} vs ${comparisonRight}`;
       return {
-        source: research.research
-          ? `Topic: ${label}\nExa research evidence:\n${research.research}`
+        source: research.sources.length > 0
+          ? `Topic: ${label}\nExa research evidence:\n${JSON.stringify(research.sources)}`
           : `Topic: ${label}\nUse established, non-current facts only; do not invent statistics or product claims.`,
         images: research.images,
+        researchSources: research.sources,
       };
     }, Boolean(url || process.env.EXA_API_KEY));
-    const { source, images } = cachedSource.source;
+    const { source, images, researchSources } = cachedSource.source;
 
     const comparisonInstructions = kind === "comparison"
       ? `Compare ${comparisonLeft} and ${comparisonRight} fairly. Do not invent facts; if evidence is insufficient, tell viewers what to verify.`
@@ -203,13 +234,18 @@ ${source}
 RELEVANT IMAGE SOURCES (use only their numeric indexes in visualIndex; do not invent image URLs):
 ${JSON.stringify(images.map((image, index) => ({ index, source: image.source })))}
 
+PRICE SOURCES (use only these indexes for any price; never estimate or invent a price):
+${JSON.stringify(researchSources.map((item, index) => ({ index, title: item.title, url: item.url, publishedDate: item.publishedDate, evidence: item.text })))}
+
 Return ONLY one JSON object with this shape:
-{"day":"${day}","kind":"${kind}","title":"Video title","description":"YouTube description","tags":["tag"],"thumbnailText":"Short thumbnail phrase","scenes":[{"durationSeconds":6,"headline":"Scene headline","caption":"Short on-screen caption","narration":"Natural narration sentence","visualIndex":0}]}
+{"day":"${day}","kind":"${kind}","title":"Video title","description":"YouTube description","tags":["tag"],"thumbnailText":"Short thumbnail phrase","prices":[{"item":"Product name","amount":"Price with currency","market":"Country and retail/resale context","sourceIndex":0}],"scenes":[{"durationSeconds":6,"headline":"Scene headline","caption":"Short on-screen caption","narration":"Natural narration sentence","visualIndex":0,"priceIndex":0}]}
 
 Requirements:
 - The selected video is a ${kind} scheduled for ${day}. Return exactly one video with that day and kind.
 - ${durationInstructions}
 - ${comparisonInstructions}
+- Include a price only when a source above explicitly states it. Prefer recent official retailer/manufacturer prices, otherwise clearly identify resale/market prices. Include currency and market. Do not mix currencies or claim a price is current based only on an undated source. If no verifiable price exists, return an empty prices array and do not invent one. Refer to prices by priceIndex only when a scene discusses that price.
+- For every price included, say the exact amount and currency in that scene's narration or caption and set priceIndex to the matching prices-array index, so the price appears in the exported video.
 - Every scene needs concise narration that is suitable to speak aloud and a caption. Use visualIndex from the image list where relevant, otherwise null.
 - Keep each narration clear and grounded in the supplied source. Do not copy long passages.
 - No extra text or markdown fences.`;
@@ -251,12 +287,19 @@ Requirements:
       description?: string;
       tags?: string[];
       thumbnailText?: string;
+      prices?: Array<{
+        item?: string;
+        amount?: string;
+        market?: string;
+        sourceIndex?: number;
+      }>;
       scenes?: Array<{
         durationSeconds?: number;
         headline?: string;
         caption?: string;
         narration?: string;
         visualIndex?: number | null;
+        priceIndex?: number | null;
       }>;
     };
     if (
@@ -269,6 +312,29 @@ Requirements:
     ) {
       throw new Error("Gemini returned incomplete video details. Please try generating the video again.");
     }
+
+    const checkedAt = new Date().toISOString();
+    const pricesByIndex = (Array.isArray(video.prices) ? video.prices : []).map((price): VerifiedPrice | null => {
+      const sourceIndex = price.sourceIndex;
+      if (
+        !price.item?.trim() ||
+        !price.amount?.trim() ||
+        !price.market?.trim() ||
+        typeof sourceIndex !== "number" ||
+        !Number.isInteger(sourceIndex) ||
+        !researchSources[sourceIndex]?.url
+      ) return null;
+      const source = researchSources[sourceIndex];
+      return {
+        item: price.item.trim(),
+        amount: price.amount.trim(),
+        market: price.market.trim(),
+        sourceTitle: source.title,
+        sourceUrl: source.url,
+        sourcePublishedDate: source.publishedDate,
+        checkedAt,
+      };
+    });
 
     const scenes = video.scenes.map((scene) => {
       const headline = scene.headline?.trim();
@@ -286,8 +352,19 @@ Requirements:
         visual: typeof imageIndex === "number" && Number.isInteger(imageIndex) && images[imageIndex]
           ? images[imageIndex]
           : null,
+        price: typeof scene.priceIndex === "number" && Number.isInteger(scene.priceIndex) && pricesByIndex[scene.priceIndex]
+          ? pricesByIndex[scene.priceIndex]
+          : null,
       };
     });
+    const usedPriceIndexes = new Set(
+      video.scenes.flatMap((scene) =>
+        typeof scene.priceIndex === "number" && Number.isInteger(scene.priceIndex) ? [scene.priceIndex] : []
+      )
+    );
+    const prices = pricesByIndex.filter(
+      (price, index): price is VerifiedPrice => Boolean(price && usedPriceIndexes.has(index))
+    );
 
     const videoPlan = {
       day,
@@ -296,6 +373,7 @@ Requirements:
       description: video.description || "",
       tags: Array.isArray(video.tags) ? video.tags : [],
       thumbnailText: video.thumbnailText || "",
+      prices,
       scenes,
     };
 

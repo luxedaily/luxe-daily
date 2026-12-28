@@ -8,6 +8,17 @@ type VideoScene = {
   caption: string;
   narration: string;
   visual: { url: string; source: string } | null;
+  price: VideoPrice | null;
+};
+
+type VideoPrice = {
+  item: string;
+  amount: string;
+  market: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  sourcePublishedDate: string | null;
+  checkedAt: string;
 };
 
 type VideoPlan = {
@@ -17,6 +28,7 @@ type VideoPlan = {
   description: string;
   tags: string[];
   thumbnailText: string;
+  prices: VideoPrice[];
   scenes: VideoScene[];
 };
 
@@ -203,50 +215,111 @@ export default function Home() {
       }));
       const totalWeight = video.scenes.reduce((sum, scene) => sum + Math.max(scene.narration.length, 1), 0);
       const durations = video.scenes.map((scene) => audioBuffer.duration * Math.max(scene.narration.length, 1) / totalWeight);
+      const totalFrames = durations.reduce((sum, duration) => sum + Math.ceil(duration * 30), 0);
+      let elapsedFrames = 0;
 
       recorder.start();
       source.start();
       for (let index = 0; index < video.scenes.length; index++) {
         const scene = video.scenes[index];
         const image = sceneImages[index];
+        const priceCheckedDate = scene.price ? new Date(scene.price.checkedAt).toLocaleDateString() : "";
         const frameCount = Math.max(1, Math.ceil(durations[index] * 30));
         for (let frame = 0; frame < frameCount; frame++) {
           const progress = frame / frameCount;
           const gradient = context.createLinearGradient(0, 0, canvas.width, canvas.height);
-          gradient.addColorStop(0, "#090909");
-          gradient.addColorStop(1, "#2b1a12");
+          gradient.addColorStop(0, "#101522");
+          gradient.addColorStop(0.55, "#18202c");
+          gradient.addColorStop(1, "#080b11");
           context.fillStyle = gradient;
           context.fillRect(0, 0, canvas.width, canvas.height);
 
           if (image) {
-            const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+            const scale = Math.max(canvas.width / image.width, canvas.height / image.height) * (1 + progress * 0.075);
             const width = image.width * scale;
             const height = image.height * scale;
             try {
-              context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+              const pan = Math.sin(progress * Math.PI) * canvas.width * 0.025;
+              context.drawImage(image, (canvas.width - width) / 2 + pan, (canvas.height - height) / 2, width, height);
             } catch {
               // Some remote image hosts block canvas use; retain the text-only background.
             }
-            context.fillStyle = "rgba(9, 9, 9, 0.62)";
+          } else {
+            const glow = context.createRadialGradient(
+              canvas.width * (0.25 + progress * 0.15), canvas.height * 0.28, 4,
+              canvas.width * 0.3, canvas.height * 0.3, canvas.width * 0.8
+            );
+            glow.addColorStop(0, "rgba(201, 154, 98, 0.25)");
+            glow.addColorStop(1, "rgba(201, 154, 98, 0)");
+            context.fillStyle = glow;
             context.fillRect(0, 0, canvas.width, canvas.height);
           }
 
-          context.fillStyle = "#caa66a";
+          const shade = context.createLinearGradient(0, 0, 0, canvas.height);
+          shade.addColorStop(0, "rgba(5, 8, 14, 0.42)");
+          shade.addColorStop(0.4, "rgba(5, 8, 14, 0.25)");
+          shade.addColorStop(1, "rgba(5, 8, 14, 0.88)");
+          context.fillStyle = shade;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+
+          context.textAlign = "left";
+          context.fillStyle = "#d9b477";
+          context.font = "700 20px Arial";
+          context.fillText("LUXE DAILY", canvas.width * 0.09, canvas.height * 0.09);
+          context.fillStyle = "rgba(255,255,255,0.78)";
+          context.font = "16px Arial";
+          context.fillText(`${video.day.toUpperCase()}  ·  ${String(index + 1).padStart(2, "0")} / ${String(video.scenes.length).padStart(2, "0")}`, canvas.width * 0.09, canvas.height * 0.125);
+          context.fillStyle = "rgba(217,180,119,0.75)";
+          context.fillRect(canvas.width * 0.09, canvas.height * 0.16, canvas.width * 0.14, 3);
+
+          context.globalAlpha = Math.min(1, 0.45 + progress * 2.5);
+          context.fillStyle = "#e1bd80";
           context.textAlign = "center";
-          context.font = `700 ${video.kind === "short" ? 54 : 68}px Georgia`;
-          wrapText(context, scene.headline, canvas.width / 2, canvas.height * 0.38, canvas.width * 0.8, video.kind === "short" ? 66 : 78);
-          context.fillStyle = "#f7f2e8";
-          context.font = `500 ${video.kind === "short" ? 30 : 38}px Arial`;
-          wrapText(context, scene.caption, canvas.width / 2, canvas.height * 0.59, canvas.width * 0.76, video.kind === "short" ? 40 : 50);
-          if (scene.visual?.source) {
-            context.fillStyle = "rgba(255, 255, 255, 0.75)";
-            context.font = "16px Arial";
-            context.fillText(`Image: ${scene.visual.source}`, canvas.width / 2, canvas.height * 0.92);
+          context.shadowColor = "rgba(0,0,0,0.55)";
+          context.shadowBlur = 18;
+          context.font = `700 ${video.kind === "short" ? 58 : 76}px Georgia`;
+          wrapText(context, scene.headline, canvas.width / 2, canvas.height * 0.38, canvas.width * 0.82, video.kind === "short" ? 68 : 84);
+          context.shadowBlur = 0;
+          context.fillStyle = "#fffaf1";
+          context.font = `500 ${video.kind === "short" ? 29 : 36}px Arial`;
+          wrapText(context, scene.caption, canvas.width / 2, canvas.height * 0.54, canvas.width * 0.78, video.kind === "short" ? 40 : 50);
+          context.globalAlpha = 1;
+
+          if (scene.price) {
+            const cardX = canvas.width * 0.08;
+            const cardY = canvas.height * 0.72;
+            const cardWidth = canvas.width * 0.84;
+            const cardHeight = canvas.height * 0.115;
+            context.fillStyle = "rgba(9, 13, 20, 0.82)";
+            context.fillRect(cardX, cardY, cardWidth, cardHeight);
+            context.fillStyle = "#d9b477";
+            context.fillRect(cardX, cardY, 5, cardHeight);
+            context.textAlign = "left";
+            context.fillStyle = "#fffaf1";
+            context.font = `700 ${video.kind === "short" ? 23 : 28}px Arial`;
+            context.fillText(`${scene.price.item}: ${scene.price.amount}`, cardX + 18, cardY + cardHeight * 0.42, cardWidth - 36);
+            context.fillStyle = "rgba(255,250,241,0.75)";
+            context.font = "15px Arial";
+            context.fillText(`${scene.price.market}  ·  checked ${priceCheckedDate}`, cardX + 18, cardY + cardHeight * 0.78, cardWidth - 36);
           }
+
+          if (scene.visual?.source || scene.price?.sourceTitle) {
+            context.fillStyle = "rgba(255, 255, 255, 0.75)";
+            context.textAlign = "center";
+            context.font = "14px Arial";
+            const credits = [
+              scene.price?.sourceTitle ? `Price source: ${scene.price.sourceTitle}` : "",
+              scene.visual?.source ? `Image: ${scene.visual.source}` : "",
+            ].filter(Boolean).join("  ·  ");
+            context.fillText(credits, canvas.width / 2, canvas.height * 0.92, canvas.width * 0.84);
+          }
+          context.fillStyle = "rgba(255,255,255,0.18)";
+          context.fillRect(canvas.width * 0.09, canvas.height * 0.96, canvas.width * 0.82, 4);
           context.fillStyle = "#caa66a";
-          context.fillRect(canvas.width * 0.15, canvas.height * 0.96, canvas.width * 0.7 * progress, 5);
+          context.fillRect(canvas.width * 0.09, canvas.height * 0.96, canvas.width * 0.82 * ((elapsedFrames + frame + 1) / totalFrames), 4);
           await new Promise((resolve) => window.setTimeout(resolve, 1000 / 30));
         }
+        elapsedFrames += frameCount;
       }
 
       if (recorder.state === "recording") recorder.stop();
@@ -333,6 +406,12 @@ export default function Home() {
                   <span>{selectionLabel.toUpperCase()} · {video.day.toUpperCase()}</span>
                   <h3>{video.scenes[0]?.headline}</h3>
                   <p>{video.scenes[0]?.caption}</p>
+                  {video.scenes[0]?.price && (
+                    <div className="previewPrice">
+                      <strong>{video.scenes[0].price.item} · {video.scenes[0].price.amount}</strong>
+                      <small>{video.scenes[0].price.market}</small>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -347,10 +426,36 @@ export default function Home() {
                       <span>{String(index + 1).padStart(2, "0")} · {scene.durationSeconds}s</span>
                       <h4>{scene.headline}</h4>
                       {scene.visual && <p className="imageCredit">Relevant image: {scene.visual.source}</p>}
+                      {scene.price && (
+                        <p className="priceCredit">
+                          Price cue: {scene.price.item} · {scene.price.amount} ({scene.price.market})
+                        </p>
+                      )}
                       <p>{scene.narration}</p>
                     </article>
                   ))}
                 </div>
+                <h3>Current prices from research</h3>
+                {video.prices.length > 0 ? (
+                  <div className="priceList">
+                    {video.prices.map((price, index) => (
+                      <article key={`${price.item}-${index}`} className="priceCard">
+                        <div>
+                          <span>{price.market}</span>
+                          <h4>{price.item}</h4>
+                        </div>
+                        <strong>{price.amount}</strong>
+                        <p>
+                          Checked {new Date(price.checkedAt).toLocaleDateString()}
+                          {price.sourcePublishedDate ? ` · Source dated ${new Date(price.sourcePublishedDate).toLocaleDateString()}` : ""}
+                        </p>
+                        <a href={price.sourceUrl} target="_blank" rel="noreferrer">{price.sourceTitle}</a>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="noPrice">No dated, verifiable price was found in the research sources, so none was added.</p>
+                )}
                 <h3>YouTube details</h3>
                 <dl>
                   <dt>Description</dt><dd>{video.description}</dd>
