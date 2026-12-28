@@ -5,6 +5,7 @@ LUXE DAILY is an AI-assisted YouTube video planning and export studio for luxury
 It uses:
 
 - Google Gemini for scripts, titles, descriptions, tags, thumbnails, and scene plans
+- Exa for topic research and source discovery
 - Firecrawl for article extraction
 - Browser Canvas and MediaRecorder for 9:16 short and 16:9 long-format WebM exports
 - Browser text-to-speech for a spoken preview
@@ -20,6 +21,7 @@ It uses:
 2. Copy `.env.example` to `.env.local` and add:
 
    - `GEMINI_API_KEY`
+   - `EXA_API_KEY` (recommended for topic research)
    - `FIRECRAWL_API_KEY` (optional for topic-only generation)
 
 3. Start the app:

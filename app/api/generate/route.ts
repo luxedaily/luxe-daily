@@ -33,6 +33,42 @@ async function scrapeArticle(url: string) {
   return data.data?.markdown || data.markdown || "";
 }
 
+async function researchTopic(topic: string) {
+  const apiKey = process.env.EXA_API_KEY;
+  if (!apiKey) return "";
+
+  const response = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query: topic,
+      type: "auto",
+      numResults: 5,
+      contents: {
+        text: true,
+        highlights: true,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Exa failed: ${message}`);
+  }
+
+  const data = await response.json();
+  const results = Array.isArray(data.results) ? data.results : [];
+  return results
+    .map((result: { title?: string; url?: string; text?: string; highlights?: string[] }, index: number) => {
+      const evidence = result.text || result.highlights?.join("\n") || "";
+      return `Research ${index + 1}: ${result.title || "Untitled"}\nURL: ${result.url || ""}\n${evidence.slice(0, 5000)}`;
+    })
+    .join("\n\n");
+}
+
 function extractJson(text: string) {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -65,6 +101,11 @@ export async function POST(request: Request) {
       } else {
         source = `Article URL: ${url}\nArticle content:\n${article.slice(0, 18000)}`;
       }
+    } else if (topic) {
+      const research = await researchTopic(topic);
+      source = research
+        ? `Topic: ${topic}\nExa research evidence:\n${research}`
+        : `Topic: ${topic}\nUse reputable general knowledge without inventing current facts.`;
     }
 
     const prompt = `You are a luxury editorial video producer.
