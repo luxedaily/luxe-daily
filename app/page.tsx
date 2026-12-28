@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
 type VideoScene = {
   durationSeconds: number;
@@ -10,11 +10,9 @@ type VideoScene = {
   visual: { url: string; source: string } | null;
 };
 
-type WeeklyVideo = {
-  id: string;
+type VideoPlan = {
   day: string;
   kind: "short" | "long" | "comparison";
-  shortLabel?: string;
   title: string;
   description: string;
   tags: string[];
@@ -54,22 +52,24 @@ export default function Home() {
   const [topic, setTopic] = useState("");
   const [comparisonLeft, setComparisonLeft] = useState("");
   const [comparisonRight, setComparisonRight] = useState("");
-  const [shortsPerDay, setShortsPerDay] = useState<1 | 2>(1);
-  const [videos, setVideos] = useState<WeeklyVideo[]>([]);
-  const [selectedId, setSelectedId] = useState("");
+  const [selection, setSelection] = useState("short:Monday");
+  const [video, setVideo] = useState<VideoPlan | null>(null);
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
   const [speaking, setSpeaking] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const selected = useMemo(() => videos.find((video) => video.id === selectedId) || videos[0], [videos, selectedId]);
-  const shortsCount = shortsPerDay * 7;
+  const [kind, day] = selection.split(":");
+  const isComparison = kind === "comparison";
+  const selectionLabel = kind === "short"
+    ? `${day} Short`
+    : kind === "long" ? "Weekly long video" : "Weekly comparison";
 
   async function generate(event: FormEvent) {
     event.preventDefault();
     setLoading(true);
     setError("");
-    setVideos([]);
+    setVideo(null);
 
     try {
       const response = await fetch("/api/generate", {
@@ -78,30 +78,30 @@ export default function Home() {
         body: JSON.stringify({
           url: url.trim(),
           topic: topic.trim(),
-          comparisonLeft: comparisonLeft.trim(),
-          comparisonRight: comparisonRight.trim(),
-          shortsPerDay,
+          kind,
+          day,
+          comparisonLeft: isComparison ? comparisonLeft.trim() : "",
+          comparisonRight: isComparison ? comparisonRight.trim() : "",
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not generate the weekly plan.");
-      setVideos(data.videos);
-      setSelectedId(data.videos[0]?.id || "");
+      if (!response.ok) throw new Error(data.error || "Could not generate the video.");
+      setVideo(data.video);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not generate the weekly plan.");
+      setError(caught instanceof Error ? caught.message : "Could not generate the video.");
     } finally {
       setLoading(false);
     }
   }
 
   function previewVoice() {
-    if (!selected) return;
+    if (!video) return;
     window.speechSynthesis.cancel();
     if (speaking) {
       setSpeaking(false);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(selected.scenes.map((scene) => scene.narration).join(" "));
+    const utterance = new SpeechSynthesisUtterance(video.scenes.map((scene) => scene.narration).join(" "));
     utterance.rate = 1;
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
@@ -110,7 +110,7 @@ export default function Home() {
   }
 
   async function exportVideo() {
-    if (!selected || !canvasRef.current || recording) return;
+    if (!video || !canvasRef.current || recording) return;
     const canvas = canvasRef.current;
     const context = canvas.getContext("2d");
     if (!context) {
@@ -131,7 +131,7 @@ export default function Home() {
       const voiceResponse = await fetch("/api/voiceover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: selected.scenes.map((scene) => scene.narration).join("\n\n") }),
+        body: JSON.stringify({ text: video.scenes.map((scene) => scene.narration).join("\n\n") }),
       });
       const voiceData = await voiceResponse.json();
       if (!voiceResponse.ok) throw new Error(voiceData.error || "Could not create the voiceover.");
@@ -145,8 +145,8 @@ export default function Home() {
       source.buffer = audioBuffer;
       source.connect(audioDestination);
 
-      canvas.width = selected.kind === "short" ? 720 : 1280;
-      canvas.height = selected.kind === "short" ? 1280 : 720;
+      canvas.width = video.kind === "short" ? 720 : 1280;
+      canvas.height = video.kind === "short" ? 1280 : 720;
       const canvasStream = canvas.captureStream(30);
       canvasStream.addTrack(audioDestination.stream.getAudioTracks()[0]);
       const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
@@ -162,7 +162,7 @@ export default function Home() {
         const blob = new Blob(chunks, { type: mimeType });
         const link = document.createElement("a");
         link.href = URL.createObjectURL(blob);
-        link.download = `${selected.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.webm`;
+        link.download = `${video.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.webm`;
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         canvasStream.getTracks().forEach((track) => track.stop());
@@ -175,7 +175,7 @@ export default function Home() {
         void audioContext.close();
       };
 
-      const sceneImages = await Promise.all(selected.scenes.map(async (scene) => {
+      const sceneImages = await Promise.all(video.scenes.map(async (scene) => {
         if (!scene.visual?.url) return null;
         try {
           return await loadImage(scene.visual.url);
@@ -183,13 +183,13 @@ export default function Home() {
           return null;
         }
       }));
-      const totalWeight = selected.scenes.reduce((sum, scene) => sum + Math.max(scene.narration.length, 1), 0);
-      const durations = selected.scenes.map((scene) => audioBuffer.duration * Math.max(scene.narration.length, 1) / totalWeight);
+      const totalWeight = video.scenes.reduce((sum, scene) => sum + Math.max(scene.narration.length, 1), 0);
+      const durations = video.scenes.map((scene) => audioBuffer.duration * Math.max(scene.narration.length, 1) / totalWeight);
 
       recorder.start();
       source.start();
-      for (let index = 0; index < selected.scenes.length; index++) {
-        const scene = selected.scenes[index];
+      for (let index = 0; index < video.scenes.length; index++) {
+        const scene = video.scenes[index];
         const image = sceneImages[index];
         const frameCount = Math.max(1, Math.ceil(durations[index] * 30));
         for (let frame = 0; frame < frameCount; frame++) {
@@ -215,11 +215,11 @@ export default function Home() {
 
           context.fillStyle = "#caa66a";
           context.textAlign = "center";
-          context.font = `700 ${selected.kind === "short" ? 54 : 68}px Georgia`;
-          wrapText(context, scene.headline, canvas.width / 2, canvas.height * 0.38, canvas.width * 0.8, selected.kind === "short" ? 66 : 78);
+          context.font = `700 ${video.kind === "short" ? 54 : 68}px Georgia`;
+          wrapText(context, scene.headline, canvas.width / 2, canvas.height * 0.38, canvas.width * 0.8, video.kind === "short" ? 66 : 78);
           context.fillStyle = "#f7f2e8";
-          context.font = `500 ${selected.kind === "short" ? 30 : 38}px Arial`;
-          wrapText(context, scene.caption, canvas.width / 2, canvas.height * 0.59, canvas.width * 0.76, selected.kind === "short" ? 40 : 50);
+          context.font = `500 ${video.kind === "short" ? 30 : 38}px Arial`;
+          wrapText(context, scene.caption, canvas.width / 2, canvas.height * 0.59, canvas.width * 0.76, video.kind === "short" ? 40 : 50);
           if (scene.visual?.source) {
             context.fillStyle = "rgba(255, 255, 255, 0.75)";
             context.font = "16px Arial";
@@ -242,95 +242,78 @@ export default function Home() {
     }
   }
 
-  const label = (video: WeeklyVideo) => {
-    if (video.kind === "long") return "Weekly long video";
-    if (video.kind === "comparison") return "Weekly comparison";
-    return `Short${video.shortLabel ? ` ${video.shortLabel}` : ""}`;
-  };
-
   return (
     <main>
       <header className="topbar">
         <div className="brand">LUXE DAILY</div>
-        <a href="#studio">Plan this week</a>
+        <a href="#studio">Create a video</a>
       </header>
 
       <section className="hero">
         <p className="eyebrow">AI MEDIA STUDIO</p>
-        <h1>A week of stories.<br /><em>One smart plan.</em></h1>
-        <p>Batch a week of YouTube videos from one topic or article. Add narration and relevant images when you export.</p>
+        <h1>One story at a time.<br /><em>Your choice.</em></h1>
+        <p>Choose today’s Short or pick the weekly long or comparison video. Generate only the video you selected.</p>
       </section>
 
       <section className="studio" id="studio">
         <form onSubmit={generate}>
-          <label>Weekly topic</label>
+          <label>Video to make</label>
+          <select value={selection} onChange={(event) => setSelection(event.target.value)}>
+            {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((weekday) => (
+              <option key={weekday} value={`short:${weekday}`}>{weekday} Short</option>
+            ))}
+            <option value="long:Saturday">Weekly long video</option>
+            <option value="comparison:Wednesday">Weekly comparison video</option>
+          </select>
+
+          <label>Topic</label>
           <input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="e.g. The future of quiet luxury" />
           <label>Or use an article URL</label>
           <input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/article" />
 
-          <div className="comparisonFields">
-            <label>Comparison item one</label>
-            <input value={comparisonLeft} onChange={(event) => setComparisonLeft(event.target.value)} placeholder="e.g. Rolex Submariner" required />
-            <label>Comparison item two</label>
-            <input value={comparisonRight} onChange={(event) => setComparisonRight(event.target.value)} placeholder="e.g. Omega Seamaster" required />
-          </div>
-
-          <fieldset>
-            <legend>Short videos per day</legend>
-            <label className="radioChoice">
-              <input type="radio" name="shorts" checked={shortsPerDay === 1} onChange={() => setShortsPerDay(1)} />
-              1 daily · 7 Shorts
-            </label>
-            <label className="radioChoice">
-              <input type="radio" name="shorts" checked={shortsPerDay === 2} onChange={() => setShortsPerDay(2)} />
-              2 daily · 14 Shorts
-            </label>
-          </fieldset>
+          {isComparison && (
+            <div className="comparisonFields">
+              <label>Comparison item one</label>
+              <input value={comparisonLeft} onChange={(event) => setComparisonLeft(event.target.value)} placeholder="e.g. Rolex Submariner" required />
+              <label>Comparison item two</label>
+              <input value={comparisonRight} onChange={(event) => setComparisonRight(event.target.value)} placeholder="e.g. Omega Seamaster" required />
+            </div>
+          )}
 
           <p className="usageNote">
-            One Gemini request creates the whole week. Exa researches topic-based plans; Firecrawl extracts article URLs.
-            Gemini voiceover is requested only when you export a selected video.
+            Each request creates only this one video. Exa researches topic-based videos; Firecrawl extracts article URLs.
+            Gemini voiceover is requested only when you export the video.
           </p>
           <button type="submit" disabled={loading || (!url.trim() && !topic.trim())}>
-            {loading ? "Planning this week..." : `Generate ${shortsCount} Shorts + long + comparison`}
+            {loading ? "Creating video..." : `Generate ${selectionLabel}`}
           </button>
         </form>
         {error && <p className="error">{error}</p>}
       </section>
 
-      {videos.length > 0 && selected && (
+      {video && (
         <section className="results">
           <div className="resultHeading">
             <div>
-              <p className="eyebrow">WEEKLY VIDEO PLAN · {videos.length} VIDEOS</p>
-              <h2>{selected.title}</h2>
+              <p className="eyebrow">{selectionLabel.toUpperCase()} · READY TO EDIT</p>
+              <h2>{video.title}</h2>
             </div>
             <button className="exportButton" onClick={exportVideo} disabled={recording}>
               {recording ? "Creating voiceover and rendering..." : "Export selected with voiceover"}
             </button>
           </div>
 
-          <div className="weeklyGrid">
-            <nav className="videoList" aria-label="Weekly videos">
-              {videos.map((video) => (
-                <button key={video.id} className={video.id === selected.id ? "videoChoice active" : "videoChoice"} onClick={() => setSelectedId(video.id)}>
-                  <span>{video.day} · {label(video)}</span>
-                  <strong>{video.title}</strong>
-                </button>
-              ))}
-            </nav>
-
-            <div className="videoWorkspace">
-              <div className={`preview ${selected.kind === "short" ? "short" : "wide"}`}>
-                {selected.scenes[0]?.visual?.url && (
+          <div className="videoWorkspace">
+              <div className={`preview ${video.kind === "short" ? "short" : "wide"}`}>
+                {video.scenes[0]?.visual?.url && (
                   // External source imagery is selected from article/research results.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={selected.scenes[0].visual.url} alt={`Relevant visual from ${selected.scenes[0].visual.source}`} />
+                  <img src={video.scenes[0].visual.url} alt={`Relevant visual from ${video.scenes[0].visual.source}`} />
                 )}
                 <div className="previewOverlay">
-                  <span>{label(selected).toUpperCase()} · {selected.day.toUpperCase()}</span>
-                  <h3>{selected.scenes[0]?.headline}</h3>
-                  <p>{selected.scenes[0]?.caption}</p>
+                  <span>{selectionLabel.toUpperCase()} · {video.day.toUpperCase()}</span>
+                  <h3>{video.scenes[0]?.headline}</h3>
+                  <p>{video.scenes[0]?.caption}</p>
                 </div>
               </div>
 
@@ -340,7 +323,7 @@ export default function Home() {
                 </div>
                 <h3>Scenes and narration</h3>
                 <div className="scenes">
-                  {selected.scenes.map((scene, index) => (
+                  {video.scenes.map((scene, index) => (
                     <article key={`${scene.headline}-${index}`}>
                       <span>{String(index + 1).padStart(2, "0")} · {scene.durationSeconds}s</span>
                       <h4>{scene.headline}</h4>
@@ -351,12 +334,11 @@ export default function Home() {
                 </div>
                 <h3>YouTube details</h3>
                 <dl>
-                  <dt>Description</dt><dd>{selected.description}</dd>
-                  <dt>Tags</dt><dd>{selected.tags.join(", ")}</dd>
-                  <dt>Thumbnail</dt><dd>{selected.thumbnailText}</dd>
+                  <dt>Description</dt><dd>{video.description}</dd>
+                  <dt>Tags</dt><dd>{video.tags.join(", ")}</dd>
+                  <dt>Thumbnail</dt><dd>{video.thumbnailText}</dd>
                 </dl>
               </div>
-            </div>
           </div>
         </section>
       )}

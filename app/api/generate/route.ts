@@ -5,9 +5,10 @@ export const runtime = "nodejs";
 type GenerateRequest = {
   url?: string;
   topic?: string;
+  kind?: "short" | "long" | "comparison";
+  day?: string;
   comparisonLeft?: string;
   comparisonRight?: string;
-  shortsPerDay?: number;
 };
 
 type ImageSource = { url: string; source: string };
@@ -79,7 +80,7 @@ async function researchTopic(query: string) {
 function extractJson(text: string) {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
-  if (start === -1 || end === -1) throw new Error("Gemini returned an invalid weekly plan.");
+  if (start === -1 || end === -1) throw new Error("Gemini returned an invalid video plan.");
   return JSON.parse(text.slice(start, end + 1));
 }
 
@@ -88,14 +89,28 @@ export async function POST(request: Request) {
     const body = (await request.json()) as GenerateRequest;
     const url = body.url?.trim();
     const topic = body.topic?.trim();
+    const kind = body.kind;
+    const day = body.day?.trim();
     const comparisonLeft = body.comparisonLeft?.trim();
     const comparisonRight = body.comparisonRight?.trim();
-    const shortsPerDay = body.shortsPerDay === 2 ? 2 : 1;
+    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
     if (!url && !topic) {
-      return NextResponse.json({ error: "Add an article URL or a weekly topic." }, { status: 400 });
+      return NextResponse.json({ error: "Add an article URL or a topic." }, { status: 400 });
     }
-    if (!comparisonLeft || !comparisonRight || comparisonLeft.toLowerCase() === comparisonRight.toLowerCase()) {
+    if (!kind || !["short", "long", "comparison"].includes(kind) || !day) {
+      return NextResponse.json({ error: "Choose one video to generate." }, { status: 400 });
+    }
+    if ((kind === "short" && !days.includes(day)) ||
+      (kind === "long" && day !== "Saturday") ||
+      (kind === "comparison" && day !== "Wednesday")) {
+      return NextResponse.json({ error: "Choose a valid day for this video type." }, { status: 400 });
+    }
+    if (kind === "comparison" && (
+      !comparisonLeft ||
+      !comparisonRight ||
+      comparisonLeft.toLowerCase() === comparisonRight.toLowerCase()
+    )) {
       return NextResponse.json({ error: "Add two different items for this week's comparison video." }, { status: 400 });
     }
 
@@ -111,17 +126,25 @@ export async function POST(request: Request) {
       source = `Article URL: ${url}\nArticle content:\n${article.markdown.slice(0, 18000)}`;
       images = article.images;
     } else {
-      const research = await researchTopic(`${topic}; compare ${comparisonLeft} and ${comparisonRight}`);
+      const researchQuery = kind === "comparison"
+        ? `${topic}; compare ${comparisonLeft} and ${comparisonRight}`
+        : topic || "";
+      const research = await researchTopic(researchQuery);
       source = research.research
-        ? `Weekly topic: ${topic}\nComparison items: ${comparisonLeft} and ${comparisonRight}\nExa research evidence:\n${research.research}`
-        : `Weekly topic: ${topic}\nComparison items: ${comparisonLeft} and ${comparisonRight}\nUse established, non-current facts only; do not invent statistics or product claims.`;
+        ? `Topic: ${topic}\nExa research evidence:\n${research.research}`
+        : `Topic: ${topic}\nUse established, non-current facts only; do not invent statistics or product claims.`;
       images = research.images;
     }
 
-    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    const shortCount = 7 * shortsPerDay;
-    const expectedVideoCount = shortCount + 2;
-    const prompt = `You are a careful editorial YouTube producer. Create one complete weekly publishing plan from the source below.
+    const comparisonInstructions = kind === "comparison"
+      ? `Compare ${comparisonLeft} and ${comparisonRight} fairly. Do not invent facts; if evidence is insufficient, tell viewers what to verify.`
+      : "Do not turn this into a comparison video.";
+    const durationInstructions = kind === "short"
+      ? "Create 5-8 scenes lasting 4-8 seconds each, totaling 30-60 seconds."
+      : kind === "long"
+        ? "Create 8-12 scenes lasting 20-45 seconds each, totaling 4-8 minutes."
+        : "Create 6-10 scenes lasting 15-30 seconds each, totaling 2-4 minutes.";
+    const prompt = `You are a careful editorial YouTube producer. Create ONE video, not a weekly batch.
 
 SOURCE:
 ${source}
@@ -129,28 +152,13 @@ ${source}
 RELEVANT IMAGE SOURCES (use only their numeric indexes in visualIndex; do not invent image URLs):
 ${JSON.stringify(images.map((image, index) => ({ index, source: image.source })))}
 
-Return ONLY JSON with this shape:
-{
-  "videos": [
-    {
-      "day": "Monday",
-      "kind": "short",
-      "title": "Video title",
-      "description": "YouTube description",
-      "tags": ["tag"],
-      "thumbnailText": "Short thumbnail phrase",
-      "scenes": [
-        {"durationSeconds": 6, "headline": "Scene headline", "caption": "Short on-screen caption", "narration": "Natural narration sentence", "visualIndex": 0}
-      ]
-    }
-  ]
-}
+Return ONLY one JSON object with this shape:
+{"day":"${day}","kind":"${kind}","title":"Video title","description":"YouTube description","tags":["tag"],"thumbnailText":"Short thumbnail phrase","scenes":[{"durationSeconds":6,"headline":"Scene headline","caption":"Short on-screen caption","narration":"Natural narration sentence","visualIndex":0}]}
 
 Requirements:
-- Return exactly ${expectedVideoCount} videos: ${shortCount} Shorts (exactly ${shortsPerDay} each day Monday through Sunday), one 4-8 minute long video on Saturday, and one 2-4 minute comparison video on Wednesday.
-- Use kind "short", "long", or "comparison". Add shortLabel "A" or "B" only for the two-Shorts-per-day plan.
-- Short videos: 5-8 scenes, total 30-60 seconds, each 4-8 seconds. Long video: 8-12 scenes, total 4-8 minutes. Comparison: 6-10 scenes, total 2-4 minutes.
-- The comparison must fairly compare exactly ${comparisonLeft} and ${comparisonRight}; do not invent facts. If evidence is insufficient, say what viewers should verify.
+- The selected video is a ${kind} scheduled for ${day}. Return exactly one video with that day and kind.
+- ${durationInstructions}
+- ${comparisonInstructions}
 - Every scene needs concise narration that is suitable to speak aloud and a caption. Use visualIndex from the image list where relevant, otherwise null.
 - Keep each narration clear and grounded in the supplied source. Do not copy long passages.
 - No extra text or markdown fences.`;
@@ -170,24 +178,9 @@ Requirements:
 
     const data = await response.json();
     const text = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
-    const generated = extractJson(text);
-    if (!Array.isArray(generated.videos) || generated.videos.length !== expectedVideoCount) {
-      throw new Error(`Gemini returned an incomplete weekly plan. Expected ${expectedVideoCount} videos; please try again.`);
-    }
-
-    const videoKinds = generated.videos.map((video: { kind?: string }) => video.kind);
-    if (
-      videoKinds.filter((kind: string) => kind === "short").length !== shortCount ||
-      videoKinds.filter((kind: string) => kind === "long").length !== 1 ||
-      videoKinds.filter((kind: string) => kind === "comparison").length !== 1
-    ) {
-      throw new Error("Gemini returned the wrong mix of Shorts, long videos, and comparison videos. Please try again.");
-    }
-
-    const videos = generated.videos.map((video: {
+    const video = extractJson(text) as {
       day?: string;
       kind?: string;
-      shortLabel?: string;
       title?: string;
       description?: string;
       tags?: string[];
@@ -199,59 +192,48 @@ Requirements:
         narration?: string;
         visualIndex?: number | null;
       }>;
-    }, index: number) => {
-      if (
-        !days.includes(video.day || "") ||
-        !["short", "long", "comparison"].includes(video.kind || "") ||
-        (video.kind === "long" && video.day !== "Saturday") ||
-        (video.kind === "comparison" && video.day !== "Wednesday") ||
-        !video.title?.trim() ||
-        !Array.isArray(video.scenes) ||
-        video.scenes.length === 0 ||
-        video.scenes.some((scene) => !scene.headline?.trim() || !scene.caption?.trim() || !scene.narration?.trim())
-      ) {
-        throw new Error("Gemini returned incomplete video details. Please try generating the weekly plan again.");
+    };
+    if (
+      video.day !== day ||
+      video.kind !== kind ||
+      !video.title?.trim() ||
+      !Array.isArray(video.scenes) ||
+      video.scenes.length === 0 ||
+      video.scenes.some((scene) => !scene.headline?.trim() || !scene.caption?.trim() || !scene.narration?.trim())
+    ) {
+      throw new Error("Gemini returned incomplete video details. Please try generating the video again.");
+    }
+
+    const scenes = video.scenes.map((scene) => {
+      const headline = scene.headline?.trim();
+      const caption = scene.caption?.trim();
+      const narration = scene.narration?.trim();
+      const imageIndex = scene.visualIndex;
+      if (!headline || !caption || !narration) {
+        throw new Error("Gemini returned incomplete scene details. Please try generating the video again.");
       }
-
-      const scenes = video.scenes.map((scene) => {
-        const headline = scene.headline?.trim();
-        const caption = scene.caption?.trim();
-        const narration = scene.narration?.trim();
-        const imageIndex = scene.visualIndex;
-        if (!headline || !caption || !narration) {
-          throw new Error("Gemini returned incomplete scene details. Please try generating the weekly plan again.");
-        }
-        return {
-          durationSeconds: Math.min(60, Math.max(3, Number(scene.durationSeconds) || 5)),
-          headline,
-          caption,
-          narration,
-          visual: typeof imageIndex === "number" && Number.isInteger(imageIndex) && images[imageIndex]
-            ? images[imageIndex]
-            : null,
-        };
-      });
-
       return {
-        id: `${video.day}-${video.kind}-${video.shortLabel || index + 1}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
-        day: video.day,
-        kind: video.kind,
-        shortLabel: video.shortLabel,
-        title: video.title,
-        description: video.description || "",
-        tags: Array.isArray(video.tags) ? video.tags : [],
-        thumbnailText: video.thumbnailText || "",
-        scenes,
+        durationSeconds: Math.min(60, Math.max(3, Number(scene.durationSeconds) || 5)),
+        headline,
+        caption,
+        narration,
+        visual: typeof imageIndex === "number" && Number.isInteger(imageIndex) && images[imageIndex]
+          ? images[imageIndex]
+          : null,
       };
     });
 
-    for (const day of days) {
-      if (videos.filter((video: { day: string; kind: string }) => video.day === day && video.kind === "short").length !== shortsPerDay) {
-        throw new Error(`Gemini did not return ${shortsPerDay} Shorts for every day. Please try again.`);
-      }
-    }
+    const videoPlan = {
+      day,
+      kind,
+      title: video.title,
+      description: video.description || "",
+      tags: Array.isArray(video.tags) ? video.tags : [],
+      thumbnailText: video.thumbnailText || "",
+      scenes,
+    };
 
-    return NextResponse.json({ videos, imageCount: images.length });
+    return NextResponse.json({ video: videoPlan, imageCount: images.length });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected server error.";
     return NextResponse.json({ error: message }, { status: 500 });

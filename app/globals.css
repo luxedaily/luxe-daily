@@ -48,7 +48,7 @@ button, input { font: inherit; }
 }
 .studio form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .studio form > label, .comparisonFields label { font-size: 13px; font-weight: 700; margin-top: 6px; }
-.studio input:not([type="radio"]) {
+.studio input:not([type="radio"]), .studio select {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--line);
@@ -56,7 +56,7 @@ button, input { font: inherit; }
   padding: 15px;
   outline: none;
 }
-.studio input:focus { border-color: #9a7650; }
+.studio input:focus, .studio select:focus { border-color: #9a7650; }
 .comparisonFields { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 .studio fieldset { grid-column: 1 / -1; border: 1px solid var(--line); padding: 12px 16px 16px; }
 .studio legend { padding: 0 6px; font-weight: 700; font-size: 13px; }

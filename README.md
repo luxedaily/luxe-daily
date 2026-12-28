@@ -10,7 +10,7 @@ It uses:
 - Browser Canvas and MediaRecorder for 9:16 Shorts and 16:9 long/comparison WebM exports with voiceover
 - Browser text-to-speech for a spoken preview
 
-The weekly planner makes one Gemini text-generation request for seven Shorts, one long video, and one comparison. Choose two Shorts per day for a 16-video plan. Topic research uses one Exa search; article plans use one Firecrawl scrape. Each exported video makes one additional Gemini voiceover request, so only export videos you are ready to render.
+Choose one video per request from the dropdown: a Short for any day, the weekly long video, or the weekly comparison. This avoids generating all seven Shorts when you only need one. Each generation uses one Gemini text request; topic-based videos use one Exa search and article-based videos use one Firecrawl scrape. Each exported video makes one additional Gemini voiceover request.
 
 Article and research images are used when available. External image hosts may block video-canvas use; those scenes fall back to the designed text background. Check image usage rights before publishing.
 
